@@ -40,6 +40,7 @@ def load(config):
         Data['y_val'] = Data_npy.item().get('y_val')
         Data['X_test'] = Data_npy.item().get('X_test')
         Data['y_test'] = Data_npy.item().get('y_test')
+
         # if problem == 'PREP':
         #     Data['X_train'] = Data['X_train'].transpose(0, 2, 1)
         #     Data['X_val'] = Data['X_val'].transpose(0, 2, 1)

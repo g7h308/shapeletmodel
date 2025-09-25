@@ -32,7 +32,7 @@ class Shapelet(nn.Module):
     - 不再需要'distance_func'和'memory_efficient'等参数。
     """
 
-    def __init__(self, dim_data, shapelet_len, seq_length, num_shapelet=10, stride=1, eps=1.):
+    def __init__(self, dim_data, shapelet_len, seq_length, fixed_shapelets, num_shapelet=10, stride=1, eps=1.):
         super().__init__()
 
         self.dim = dim_data
@@ -40,8 +40,30 @@ class Shapelet(nn.Module):
         self.n = num_shapelet
         self.stride = stride
         torch.manual_seed(42)
+        try:
+            # 1. 将 fixed_shapelets (一个object类型的数组，包含多个子数组)
+            #    堆叠成一个单一的、规整的2D NumPy数组。
+            #    并确保其数据类型为浮点数。
+            if isinstance(fixed_shapelets, np.ndarray) and fixed_shapelets.dtype == object:
+                stacked_shapelets = np.vstack(fixed_shapelets).astype(np.float32)
+            else:
+                # 如果已经是规整的数组或列表，直接转换
+                stacked_shapelets = np.array(fixed_shapelets, dtype=np.float32)
+
+            # 2. 将这个规整的NumPy数组转换为PyTorch张量
+            #    此时 stacked_shapelets 的 shape 应该是 (110, 80)
+            shapelets_tensor = torch.from_numpy(stacked_shapelets)
+
+            # 3. 使用reshape确保其最终形状为 (num_shapelet, dim_data, shapelet_len)
+            reshaped_shapelets = shapelets_tensor.reshape(self.n, self.dim, self.length)
+
+        except Exception as e:
+            raise ValueError(f"无法将 fixed_shapelets 转换为形状为 ({self.n}, {self.dim}, {self.length}) 的张量. "
+                             f"请确保其总元素数量正确。错误: {e}")
+
+        # 3. 初始化 self.weights，并设置 requires_grad=False 使其不可训练
         # shapelet的shape：(num_shapelet, c, l)
-        self.weights = nn.Parameter(torch.normal(0, 1, (self.n, self.dim, self.length)), requires_grad=True)
+        self.weights = nn.Parameter(reshaped_shapelets, requires_grad=False)
         self.eps = eps
         # --- 【新增】可学习的惩罚/重要性矩阵 ---
         # 计算滑动窗口产生的子序列数量 m
@@ -49,60 +71,6 @@ class Shapelet(nn.Module):
         # 创建一个可学习的参数，形状为(通道数, 子序列数)
         # 初始化为1，表示初始状态下没有惩罚
         self.position_channel_map = nn.Parameter(torch.ones(self.dim, num_subsequences), requires_grad=True)
-    # def forward(self, x):
-    #     """
-    #     unfold(对哪一个维度进行操作，滑动窗口长度，步长)。ShapeBottleneckModel已经x = rearrange(x, 'b t c -> b c t')，所以是对第二个维度做滑动窗口
-    #     x变化：(b,c,t) --> (b,c,m,self.length)  其中m=floor((t-self.length)/self.stride)+1  通过滑动窗口切割后子序列的数量
-    #     """
-    #     x = x.unfold(2, self.length, self.stride)
-    #
-    #     # shape变化：(b,c,m,l) --> (b,m,1,c,l)
-    #     x = rearrange(x, 'b c m l -> b m 1 c l')  # .permute((0, 2, 1, 3)).unsqueeze(2)#.contiguous()
-    #
-    #     # 距离计算被简化，现在只使用平均绝对差值。
-    #     """
-    #     广播机制：
-    #     广播前：
-    #     x: (b,m,1,c,l)      self.weights: (n,c,l)
-    #     广播后：
-    #     x: (b,m,n,c,l)      self.weights: (b,m,n,c,l)
-    #
-    #     mean(dim=-1) 会消除最后一个维度
-    #     d：(b,m,n,c)
-    #     """
-    #     d = (x - self.weights).abs().mean(dim=-1)
-    #     # --- 【修改】应用惩罚矩阵 ---
-    #     # self.position_channel_map 的形状是 (c, m)
-    #     # d 的形状是 (b, m, n, c)
-    #     # 我们需要将 map 的形状调整为可以与 d 进行广播相乘
-    #     # (c, m) -> permute(1,0) -> (m, c) -> unsqueeze -> (1, m, 1, c)
-    #     # 这样它就可以和 (b, m, n, c) 的 d 进行广播相乘了
-    #     penalty_map = self.position_channel_map.permute(1, 0).unsqueeze(0).unsqueeze(2)
-    #
-    #     # 将惩罚值与距离相乘。惩罚值越小，代表此位置越重要，距离也越小
-    #     d = d * penalty_map
-    #
-    #
-    #     # Maximum rbf prob，高斯核  p: (b,m,n,c)
-    #     p = torch.exp(-torch.pow(self.eps * d, 2))  # RBF
-    #
-    #     # 直通估计 (Straight-through estimator)
-    #     #这三句代码的作用放在了Straight-Through Estimator(STE).txt文件中进行说明
-    #
-    #     """hard: (b, m, n, c)"""
-    #     hard = torch.zeros_like(p).scatter_(1, p.argmax(dim=1, keepdim=True), 1.)
-    #     """soft: (b, m, n, c)"""
-    #     soft = torch.softmax(p, dim=1)
-    #     """onehot_max：(b, m, n, c)"""
-    #     onehot_max = hard + soft - soft.detach()
-    #
-    #
-    #
-    #     """max_p:(b,n,c) """
-    #     max_p = torch.sum(onehot_max * p, dim=1)
-    #
-    #     """展平操作，max_p:(b,n,c) --> max_p.flatten(start_dim=1): (b,n*c) """
-    #     return max_p.flatten(start_dim=1), d.min(dim=1).values.flatten(start_dim=1)
 
     def forward(self, x):
         """
@@ -116,6 +84,7 @@ class Shapelet(nn.Module):
 
         # 距离计算
         # d 的形状: (b, m, n, c)
+        # penalty_map的广播形状为 (1, m, 1, c) 以匹配 d 的 (b, m, n, c)
         d = (x - self.weights).abs().mean(dim=-1)
 
         # 应用惩罚矩阵
@@ -190,7 +159,7 @@ class ShapeBottleneckModel(nn.Module):
     - DistThresholdSBM 和 SelfAttention 等相关模块已被移除。
     """
 
-    def __init__(self,in_channels,seq_length,num_classes,num_shapelet,shapelet_len):
+    def __init__(self,in_channels,seq_length,num_classes,num_shapelet,shapelet_len,fixed_shapelets):
         super().__init__()
 
         self.num_channel = in_channels
@@ -201,14 +170,18 @@ class ShapeBottleneckModel(nn.Module):
         # 初始化 shapelets
         self.shapelets = nn.ModuleList()
         for i, l in enumerate(shapelet_len):
+            fixed_shapelet = fixed_shapelets[i*5*self.num_channel:(i+1)*5*self.num_channel]
+
             # 根据配置的比例计算每个shapelet的实际长度sl
             sl = max(3, np.ceil(l * seq_length).astype(int))
+
             # Shapelet实例化过程被简化
             self.shapelets.append(
                 Shapelet(
                     dim_data=self.num_channel,
                     shapelet_len=sl,
                     seq_length=self.seq_length,
+                    fixed_shapelets=fixed_shapelet,
                     num_shapelet=num_shapelet[i],
                     eps=1.,
                     stride=1 if seq_length < 3000 else max(1, int(np.log2(sl)))
@@ -310,9 +283,9 @@ class InterpGN(nn.Module):
             in_channels,
             seq_length,
             num_classes,
+            fixed_shapelets,
             num_shapelet=[5, 5, 5, 5, 5],
             shapelet_len=[0.1, 0.2, 0.3, 0.4, 0.5],
-
     ):
         super().__init__()
         self.sbm = ShapeBottleneckModel(
@@ -320,7 +293,8 @@ class InterpGN(nn.Module):
             shapelet_len= shapelet_len,
             num_classes=num_classes,
             in_channels = in_channels,
-            seq_length = seq_length
+            seq_length = seq_length,
+            fixed_shapelets=fixed_shapelets
         )
 
     def forward(self, x):

@@ -25,12 +25,14 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 parser = argparse.ArgumentParser()
 parser.add_argument('--fold_num', default=0, type=int)
 
+
+input_filename = './shapeletstore/MA_shapelets_fold0.npz'
 #VFT和REST任务
 #parser.add_argument('--data_path', default='../TSCModel/RankSCL/RankSCL/ADHD')
 #MA任务
-#parser.add_argument('--data_path', default='../fNIRSNet-main/fNIRSNet-main/predata')
+parser.add_argument('--data_path', default='../fNIRSNet-main/fNIRSNet-main/predata')
 #UFFT任务
-parser.add_argument('--data_path', default='../fNIRSNet-main/fNIRSNet-main/UFFT_data')
+#parser.add_argument('--data_path', default='../fNIRSNet-main/fNIRSNet-main/UFFT_data')
 
 parser.add_argument('--model',default='InterpGN')
 parser.add_argument('--problem', default='VFT')
@@ -74,6 +76,7 @@ def train_model_process(model,train_dataloader,val_dataloader,config):
 
     #训练、验证损失列表，保存每一次训练和验证的loss值
     train_loss_list , val_loss_list = [],[]
+    train_cross_loss_list,train_modelinfo_loss_list = [],[]
     #训练、验证精度列表，保存每一次训练和验证的精度
     train_acc_list, val_acc_list = [], []
     #其他指标在val中都要展示
@@ -88,6 +91,8 @@ def train_model_process(model,train_dataloader,val_dataloader,config):
 
         # 初始化训练相关的统计变量
         train_loss = 0.0
+        train_cross_loss = 0.0
+        train_modelinfo_loss = 0.0
         train_acc = 0
         train_num = 0
 
@@ -110,18 +115,24 @@ def train_model_process(model,train_dataloader,val_dataloader,config):
             else:
                 output, model_info = model(b_x)
                 pre_lab = torch.argmax(output, dim=1)
+                corss_loss = nn.functional.cross_entropy(output, b_y)
+                modelinfo_loss = model_info.loss.mean()
                 total_loss = nn.functional.cross_entropy(output, b_y) + model_info.loss.mean()
-
             optimizer.zero_grad()
             total_loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
             optimizer.step()
 
             train_loss += total_loss.item() * b_x.size(0)
+            train_cross_loss += corss_loss.item()*b_x.size(0)
+            train_modelinfo_loss += modelinfo_loss.item()*b_x.size(0)
             train_acc += torch.sum(pre_lab == b_y.data)
             train_num += b_x.size(0)
 
         # 保存当前epoch的训练损失和精度
         train_loss_list.append(train_loss / train_num)
+        train_cross_loss_list.append(train_cross_loss / train_num)
+        train_modelinfo_loss_list.append(train_modelinfo_loss / train_num)
         train_acc_list.append(train_acc.double().item() / train_num)
 
         # ------------------- 验证阶段 -------------------
@@ -185,7 +196,8 @@ def train_model_process(model,train_dataloader,val_dataloader,config):
         val_kappa_list.append(kappa)
 
         # ---  打印所有指标 ---
-        print("第{}轮  trainloss：{:.4f}  train acc：{:.4f}".format(epoch + 1, train_loss_list[-1], train_acc_list[-1]))
+        print("第{}轮  trainloss：{:.4f}  train acc：{:.4f}  train_cross_loss：{:.4f} train _modelinfo_loss：{:.4f}".format(
+            epoch + 1, train_loss_list[-1], train_acc_list[-1], train_cross_loss_list[-1], train_modelinfo_loss_list[-1]))
         print("第{}轮  valloss：  {:.4f}  val acc：  {:.4f}".format(epoch + 1, val_loss_list[-1], val_acc_list[-1]))
         print(
             "第{}轮  val_precision: {:.4f} | val_recall: {:.4f} | val_f1: {:.4f} | val_kappa: {:.4f}".format(epoch + 1,
@@ -265,12 +277,8 @@ if __name__ == "__main__":
         x_test = torch.tensor(data['X_test'], dtype=torch.float32)
         y_test = torch.tensor(data['y_test'], dtype=torch.long)
 
-        x_train = torch.cat([x_train, x_val], dim=0)
-        y_train = torch.cat([y_train, y_val], dim=0)
-
-        # 3. 将 test 修改为新的验证集
-        x_val = x_test
-        y_val = y_test
+        x_train = torch.cat([x_train, x_test], dim=0)
+        y_train = torch.cat([y_train, y_test], dim=0)
 
         in_channels = len(data['X_train'][0])
         seq_length = data['max_len']
@@ -351,6 +359,10 @@ if __name__ == "__main__":
     #num_classes = np.max(data['y_train'])+1
 
 
+    data = np.load(input_filename, allow_pickle=True)
+
+    # 通过键来提取数据
+    fixed_shapelets = data['shapelets']
 
     # 创建模型
     if config['model'] == 'ShapeletModel':
@@ -363,7 +375,7 @@ if __name__ == "__main__":
         )
     else:
         model = InterpGN(in_channels=in_channels,
-            seq_length=seq_length,num_classes=num_classes)
+            seq_length=seq_length,num_classes=num_classes,fixed_shapelets=fixed_shapelets)
 
     print("使用模型：", config['model'])
 
