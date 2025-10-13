@@ -63,7 +63,7 @@ class Shapelet(nn.Module):
 
         # 3. 初始化 self.weights，并设置 requires_grad=False 使其不可训练
         # shapelet的shape：(num_shapelet, c, l)
-        self.weights = nn.Parameter(reshaped_shapelets, requires_grad=False)
+        self.weights = nn.Parameter(reshaped_shapelets, requires_grad=True)
         self.eps = eps
         # --- 【新增】可学习的惩罚/重要性矩阵 ---
         # 计算滑动窗口产生的子序列数量 m
@@ -173,7 +173,7 @@ class ShapeBottleneckModel(nn.Module):
             fixed_shapelet = fixed_shapelets[i*5*self.num_channel:(i+1)*5*self.num_channel]
 
             # 根据配置的比例计算每个shapelet的实际长度sl
-            sl = max(3, np.ceil(l * seq_length).astype(int))
+            sl = max(3, int(l * seq_length))
 
             # Shapelet实例化过程被简化
             self.shapelets.append(

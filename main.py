@@ -23,24 +23,24 @@ from sklearn.metrics import precision_recall_fscore_support, cohen_kappa_score
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--fold_num', default=4, type=int)
+parser.add_argument('--fold_num', default=0, type=int)
 
 
-input_filename = './shapeletstore/VFT_shapelets_fold1.npz'
+input_filename = './shapeletstore/UFFT_shapelets_fold0.npz'
 #VFT和REST任务
-parser.add_argument('--data_path', default='../TSCModel/RankSCL/RankSCL/ADHD')
+#parser.add_argument('--data_path', default='../TSCModel/RankSCL/RankSCL/ADHD')
 #MA任务
 #parser.add_argument('--data_path', default='../fNIRSNet-main/fNIRSNet-main/predata')
 #UFFT任务
-#parser.add_argument('--data_path', default='../fNIRSNet-main/fNIRSNet-main/UFFT_data')
+parser.add_argument('--data_path', default='../fNIRSNet-main/fNIRSNet-main/UFFT_data')
 
 parser.add_argument('--model',default='InterpGN')
 parser.add_argument('--problem', default='VFT')
-parser.add_argument('--batch_size', default=4, type=int)
+parser.add_argument('--batch_size', default=8, type=int)
 parser.add_argument('--shapelets_num', default=10, type=int, help='总的shapelets数量，每个class均分')
-parser.add_argument('--ratio', default=0.5, type=float, help= 'shaplets长度占时间序列长度的比例')
-parser.add_argument('--epochs', default=100, type=int)
-parser.add_argument('--lr', default=0.01, type=float)
+#parser.add_argument('--ratio', default=0.5, type=float, help= 'shaplets长度占时间序列长度的比例')
+parser.add_argument('--epochs', default=300, type=int)
+parser.add_argument('--lr', default=0.001, type=float)
 parser.add_argument('--lambda_shape',default=1e-3)
 parser.add_argument('--lambda_div',default=1e-3)
 parser.add_argument('--lambda_penalty',default=1e-3)
@@ -114,6 +114,38 @@ def train_model_process(model,train_dataloader,val_dataloader,config):
                 total_loss = loss + config['lambda_shape'] * shape_reg + config['lambda_div'] * div_reg + penalty_reg
             else:
                 output, model_info = model(b_x)
+
+                if step == 0:
+                    # 使用Softmax函数将模型的原始输出(logits)转换为概率分布
+                    probabilities = torch.nn.functional.softmax(output, dim=1)
+
+                    print(f"\n============== Epoch {epoch + 1}, First Batch Predictions ==============")
+
+                    # 将概率张量从计算图中分离，并转移到CPU上以便打印
+                    probs_to_print = probabilities.detach().cpu().numpy()
+                    true_labels_to_print = b_y.cpu().numpy()
+
+                    # 遍历这个batch中的每一个样本并打印其信息
+                    for i in range(b_x.size(0)):
+                        # 格式化概率输出，保留4位小数
+                        prob_dist_str = ", ".join([f"{p:.4f}" for p in probs_to_print[i]])
+                        predicted_label = np.argmax(probs_to_print[i])
+                        true_label = true_labels_to_print[i]
+
+                        print(f"  Sample {i + 1}:")
+                        print(f"    - 真实标签 (True Label)    : {true_label}")
+                        print(f"    - 预测标签 (Predicted Label) : {predicted_label}")
+                        print(f"    - 预测概率分布 (Probs)     : [{prob_dist_str}]")
+                        # 检查预测是否正确
+                        if predicted_label == true_label:
+                            print("    - 结果: ✅ 正确")
+                        else:
+                            print("    - 结果: ❌ 错误")
+                        print("-" * 20)
+
+                    print(f"====================================================================\n")
+                # ======================== [结束] 调试代码 =========================```
+
                 pre_lab = torch.argmax(output, dim=1)
                 corss_loss = nn.functional.cross_entropy(output, b_y)
                 modelinfo_loss = model_info.loss.mean()

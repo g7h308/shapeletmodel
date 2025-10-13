@@ -1,0 +1,4 @@
+Validation Set Classification Results
+=====================================
+Accuracy: 0.4533
+Macro F1-Score: 0.4493
